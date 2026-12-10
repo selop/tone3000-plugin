@@ -68,7 +68,9 @@ public:
   // takes the redirect from whichever browser completes it), and the device
   // flow (RFC 8628: a code entered on another device) once
   // startDeviceFlow() is called. `browserProblem` is set when the launcher
-  // itself refused to open the system browser, so the copy says so.
+  // itself refused to open the system browser, so the copy says so. With no
+  // listener to take the redirect, `authorizeUrl` stays empty and the flow
+  // starts on the device code.
   //
   // `deviceOnly`: this process has no browser to send anywhere (the AUv3 on
   // iPadOS: an app extension cannot open Safari or present the in-app
@@ -141,10 +143,18 @@ public:
   // The options a taxonomy filter offers: GET /tags, /makes or /users, the
   // most-used first, narrowed by `text` when given (up to one page).
   virtual void listTaxonomy(Taxonomy kind, const juce::String& text, Reply<std::vector<TaxonomyEntry>> reply) = 0;
-  // Resolve a tone picked in the browser: the tone, its first loadable
-  // model and a fresh token for native, then onToneSelected. `done` reports
-  // failure (the card shows a pick error).
-  virtual void selectTone(int toneId, Done done) = 0;
+  // Everything native needs to load a tone: the tone with its first
+  // loadable model embedded, and a fresh token pushed to native before the
+  // reply.
+  virtual void resolveTone(int toneId, Reply<Tone> reply) = 0;
+  // A tone picked in the browser: resolved, then onToneSelected. `done`
+  // reports failure (the card shows a pick error).
+  void selectTone(int toneId, Done done) {
+    resolveTone(toneId, [this, done = std::move(done)](Result<Tone> tone) {
+      if (tone && onToneSelected) onToneSelected(*tone);
+      if (done) done(tone ? juce::String() : tone.error);
+    });
+  }
 
   // Native downloads
   // Native fetches model files itself with a Bearer header. Guarantee it
@@ -223,7 +233,7 @@ public:
   void listTaxonomy(Taxonomy, const juce::String&, Reply<std::vector<TaxonomyEntry>> reply) override {
     reply(Result<std::vector<TaxonomyEntry>>::fail(kNotSignedIn));
   }
-  void selectTone(int, Done done) override { done(kNotSignedIn); }
+  void resolveTone(int, Reply<Tone> reply) override { reply(Result<Tone>::fail(kNotSignedIn)); }
   void ensureNativeAuth(Done done) override { done(kNotSignedIn); }
   void login(LoginIntent) override {}
   void logout() override {}

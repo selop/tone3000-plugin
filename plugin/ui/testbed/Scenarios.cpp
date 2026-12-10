@@ -19,7 +19,19 @@ Fixtures Fixtures::load(const juce::File& scenariosJson) {
       Scenario s;
       s.id = entry["id"].toString();
       s.data = entry;
-      s.hasDrive = static_cast<bool>(entry.getProperty("hasDrive", false));
+      // An entry with `base` is an earlier entry's state with the listed
+      // properties overridden (a screen that differs from another by one
+      // object, like the loop button's states over main-mono).
+      if (entry.hasProperty("base")) {
+        if (const auto* base = f.find(entry["base"].toString())) {
+          s.data = base->data.clone();
+          if (auto* o = s.data.getDynamicObject())
+            for (const auto& p : entry.getDynamicObject()->getProperties()) o->setProperty(p.name, p.value);
+        } else {
+          jassertfalse;  // the base must come first in the table
+        }
+      }
+      s.hasDrive = static_cast<bool>(s.data.getProperty("hasDrive", false));
       f.scenarios.push_back(std::move(s));
     }
   }
@@ -107,6 +119,8 @@ const std::map<juce::String, Drive>& drives() {
       // The detail card opens from the seeded t3k.detailBlockId; the suite's
       // tile click (the web dropped the seed before the chain arrived) only
       // re-opens it, leaving no hover behind once the gallery is gone.
+      {"main-stereo-routing-menu",
+       [](PluginRoot& root, MockBackend&) { clickByHelp(root, "Routing:"); wait(200); }},
       {"main-detail", [](PluginRoot&, MockBackend&) { wait(300); }},
       {"main-detail-stretched", [](PluginRoot&, MockBackend&) { wait(300); }},
       {"load-detail-loading", [](PluginRoot&, MockBackend&) { wait(300); }},
@@ -507,6 +521,11 @@ const std::map<juce::String, Drive>& drives() {
        [](PluginRoot& root, MockBackend&) {
          openSettings(root);
          scrollSettingsTo(root, "Presets");
+       }},
+      {"settings-account",
+       [](PluginRoot& root, MockBackend&) {
+         openSettings(root);
+         scrollSettingsTo(root, "Account");
        }},
       {"settings-system", [](PluginRoot& root, MockBackend&) { openSystemSettings(root); }},
       {"settings-system-mic-denied", [](PluginRoot& root, MockBackend&) { openSystemSettings(root); }},

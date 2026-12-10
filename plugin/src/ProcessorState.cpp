@@ -191,6 +191,7 @@ juce::ValueTree TONE3000Processor::serializeBlockSettings(const ChainBlock& bloc
   blockState.setProperty("enabled", block.enabled, nullptr);
   blockState.setProperty("normalize", block.normalizeEnabled, nullptr);
   blockState.setProperty("slimSize", block.namSlimSize, nullptr);
+  blockState.setProperty("irStereo", block.irStereoEnabled, nullptr);
   blockState.setProperty("inputGain", block.inputGainNormalized, nullptr);
   blockState.setProperty("outputGain", block.outputGainNormalized, nullptr);
   blockState.setProperty("mix", block.mixNormalized, nullptr);
@@ -208,6 +209,7 @@ juce::ValueTree TONE3000Processor::serializeBlockSettings(const ChainBlock& bloc
 void TONE3000Processor::applyBlockSettings(ChainBlock& block, const juce::ValueTree& blockState) {
   block.enabled = static_cast<bool>(blockState.getProperty("enabled", true));
   block.normalizeEnabled = static_cast<bool>(blockState.getProperty("normalize", true));
+  block.irStereoEnabled = static_cast<bool>(blockState.getProperty("irStereo", true));
   block.inputGainNormalized = static_cast<float>(blockState.getProperty("inputGain", 0.5f));
   block.outputGainNormalized = static_cast<float>(blockState.getProperty("outputGain", 0.5f));
   block.mixNormalized = static_cast<float>(blockState.getProperty("mix", 1.0f));
@@ -233,8 +235,13 @@ void TONE3000Processor::applyBlockSettings(ChainBlock& block, const juce::ValueT
 
 void TONE3000Processor::serializeChainToTree(
     const std::vector<std::unique_ptr<ChainBlock>>& blocks, juce::ValueTree& chainState,
-    bool includeModelData) {
-  for (const auto& block : blocks) {
+    bool includeModelData) const {
+  for (const auto& live : blocks) {
+    // An auditioned tone is not part of the chain: its position stores what
+    // it stands in for.
+    const ChainBlock* block = committedBlock(*live);
+    if (block == nullptr)
+      continue;
     juce::ValueTree blockState = serializeBlockSettings(*block);
 
     if (includeModelData && block->type != ChainBlockType::INSERT) {
@@ -371,6 +378,7 @@ void TONE3000Processor::setStateInformation(const void* data, int sizeInBytes) {
   // chain's models settle (deferred release below); the first audible buffers
   // are the finished rig gliding in, never the raw dry input of still-loading
   // blocks.
+  supersedeStagedPreset();
   ChainEditFade editFade(*this);
 
   Lane retired;  // destroyed after the lock; see restoreChainSnapshot
@@ -393,7 +401,14 @@ void TONE3000Processor::setStateInformation(const void* data, int sizeInBytes) {
   // explicit CLAP_PARAM_RESCAN_VALUES after a state load (clap-juce-extensions
   // maps programChanged to exactly that); VST3/AU hosts drive their own state
   // restores and treat this as a harmless values refresh.
-  updateHostDisplay(ChangeDetails{}.withProgramChanged(true));
+  //
+  // Not in the AU wrapper. Its only caller is the host's own restore
+  // (RestoreState), during which JUCE holds back every AU event; this one
+  // would go out anyway, as ClassInfo and PresentPreset property changes
+  // from inside the host's ClassInfo set. Logic can crash handling those
+  // while a project is still loading (issue #278).
+  if (wrapperType != wrapperType_AudioUnit)
+    updateHostDisplay(ChangeDetails{}.withProgramChanged(true));
 
   DBG("Plugin state restored successfully");
 }
